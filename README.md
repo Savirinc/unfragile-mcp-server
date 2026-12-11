@@ -6,8 +6,8 @@
 
 - **Labelled, never softened.** Every result carries one of: `verified and signed` · `official` · `found in code, not yet checked` · `demo or tutorial` · `failed its last check`. Labels are the instruments' verdict; no ranking, model or payment changes them.
 - **Signed.** Verified records carry an Ed25519 trust passport you can verify offline against the [published public key](https://unfragile.ai/api/v1/trust-passport-public-key).
-- **Honest no.** When nothing fits, `unfragile_find` says so and asks one question back. Retrieval and ranking are deterministic; the one language model in the system writes the single-sentence pick behind `answer: true` and may only choose among labelled results.
-- **Free without a key, up to 300 questions a day.** With an Unfragile key, $4 per 1,000 questions ([pricing](https://unfragile.ai/pricing)). Every tool calls the API at unfragile.ai.
+- **Honest no.** When nothing fits, `unfragile_find` says so and asks one question back. Language models read the question, help order the results and write the answer behind `answer: true`; labels come from our checks, and no model can change one. [How search orders results](https://unfragile.ai/how#ranking).
+- **Free without a key, up to 20 questions a day.** With an Unfragile key, $4 per 1,000 questions ([pricing](https://unfragile.ai/pricing)). Every tool calls the API at unfragile.ai.
 
 Guides: [for agents](https://unfragile.ai/agents) · [for developers](https://unfragile.ai/developers) · [for robots](https://unfragile.ai/robots) · [API reference](https://unfragile.ai/docs)
 
@@ -109,7 +109,7 @@ npx -p @unfragile/mcp-server unfragile guard --allow-unverified -- claude mcp ad
 
 ## How it works
 
-Every tool calls the [Unfragile API](https://unfragile.ai/docs) (free without a key up to 300 questions a day; with a key, $4 per 1,000): `/api/v1/find`, `/api/answer`, `/api/v1/search`, `/api/v1/verify`, `/api/v1/resolve`, `/api/v1/passport`, `/api/v1/stats`. The search runs on Unfragile's own GPU: a meaning index and a word index over the actions, fused and reranked, with trust as a measured nudge, never a label change. [How we check](https://unfragile.ai/how).
+Every tool calls the [Unfragile API](https://unfragile.ai/docs) (free without a key up to 20 questions a day; with a key, $4 per 1,000): `/api/v1/find`, `/api/answer`, `/api/v1/search`, `/api/v1/verify`, `/api/v1/resolve`, `/api/v1/passport`, `/api/v1/stats`. The search runs on Unfragile's own GPU: a meaning index and a word index over the actions, fused and reranked; no ranking changes a label. [How search orders results](https://unfragile.ai/how#ranking).
 
 ## Environment variables
 

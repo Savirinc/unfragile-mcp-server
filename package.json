@@ -1,6 +1,6 @@
 {
   "name": "@unfragile/mcp-server",
-  "version": "0.13.0",
+  "version": "0.13.2",
   "mcpName": "io.github.Savirinc/unfragile",
   "description": "Find the AI infrastructure or agent tool for a task, labelled by our checks, with signed receipts. Plus `unfragile setup`, verify and guard.",
   "keywords": [
