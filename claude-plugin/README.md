@@ -31,7 +31,7 @@ On Claude Code 2.1.275 or later, one step: `/plugin install unfragile --marketpl
 ## What it sends, and the free terms
 
 The plugin runs nothing on your machine. When Claude uses a tool, your question (or the package name being checked) is
-sent to `https://unfragile.ai/api/mcp`, and the answer comes back. No key and no account: free without a key, up to 300
+sent to `https://unfragile.ai/api/mcp`, and the answer comes back. No key and no account: free without a key, up to 20
 questions a day. Privacy: https://unfragile.ai/privacy. Terms: https://unfragile.ai/terms.
 
 ## Check a receipt yourself
