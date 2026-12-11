@@ -1,0 +1,10 @@
+{
+  "name": "unfragile",
+  "version": "0.13.2",
+  "description": "Find the AI infrastructure or agent tool for a task, labelled by our checks, with signed receipts.",
+  "mcpServers": {
+    "unfragile": {
+      "httpUrl": "https://unfragile.ai/api/mcp"
+    }
+  }
+}

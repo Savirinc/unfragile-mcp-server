@@ -5,8 +5,7 @@
 //
 // Every tool serves from the same verified corpus that powers
 // unfragile.ai: crawled weekly, machine-verified with honest tiers,
-// Ed25519-signed. Deterministic — same query, same answer, and an
-// honest "no confident answer" instead of a guess.
+// Ed25519-signed. An honest "no confident answer" instead of a guess.
 //
 // Tools:
 //   unfragile_answer   — HEADLINE: intent → ONE verified answer with
@@ -25,7 +24,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 
 const API_BASE = process.env.UNFRAGILE_API_URL || "https://unfragile.ai";
-const VERSION = "0.12.1";
+const VERSION = "0.13.2";
 // Monitoring and test traffic (UNFRAGILE_MONITOR=<your monitor's name>) is measured by Unfragile but never learned
 // from: it is left out of the search log the ranking is trained on. UNFRAGILE_HEADERS adds any headers as JSON.
 const EXTRA: Record<string, string> = {
@@ -113,7 +112,7 @@ server.tool(
         a.url ? `  evidence page: ${a.url}` : "",
         alts ? `\nAlso close:\n${alts}` : "",
         ``,
-        `Answered deterministically from ${d.corpus?.size ?? "?"} verified-corpus records — no LLM in the loop.`,
+        `Chosen by Unfragile search from ${d.corpus?.size ?? "?"} records: language models read the question and help order the matches; the label comes from our checks. https://unfragile.ai/how#ranking`,
       ]
         .filter(Boolean)
         .join("\n"),
@@ -146,7 +145,7 @@ server.tool(
     task: z.string().describe("What you need done, in plain words"),
     limit: z.number().min(1).max(20).optional().describe("Max results (default 5)"),
     answer: z.boolean().optional().describe("Also return a written answer: the products that do it, each cited to its maker's own pages (default false)"),
-    search: z.string().max(160).optional().describe("Optional: your own 3–10 word search phrase. Skips our understanding step — faster, and the same input always gives the same results"),
+    search: z.string().max(160).optional().describe("Optional: your own 3–10 word search phrase. Skips our understanding step, so it is faster"),
     kind: z.enum(["product", "action", "model"]).optional().describe("With search: 'product' (which product does X), 'action' (the one operation to call) or 'model' (which AI model)"),
     intent: z.enum(["product", "action", "model"]).optional().describe("Deprecated: the old name of `kind` (kept so 0.10 callers work)"),
     named: z.array(z.string()).max(5).optional().describe("With search: products the task names (e.g. ['stripe']), so they lead"),
@@ -158,11 +157,15 @@ server.tool(
     const d = await get(`/api/v1/find?q=${encodeURIComponent(task)}&k=${limit ?? 5}${answer ? "&answer=1" : ""}${extra}`);
     if (!d.results?.length) return text(`Nothing found for "${task}".`);
     // one line per PRODUCT (the answer unit): its official doors first, then the best action and its label
-    const lines = d.results.map((r: any, i: number) => {
+    // body shape 2 (24 Nov 2026): a carded row's doors, actions, links and install live on its card (same result_id)
+    const cards = new Map(((d.answer?.products ?? []) as any[]).filter((c) => c.result_id).map((c) => [c.result_id, c]));
+    const lines = d.results.map((row: any, i: number) => {
+      const c: any = cards.get(row.id);
+      const r = c ? { ...row, doors: row.doors ?? c.doors, actions: row.actions ?? c.actions, links: row.links ?? c.links, source: row.source ?? (c.install?.command ? { install: c.install.command } : undefined), description: row.description ?? c.what } : row;
       const doors = (r.doors ?? []).filter((x: any) => x.official).slice(0, 3).map((x: any) => `${x.kind}: ${x.name}${x.link ? ` (${x.link})` : ""}`);
       const act = r.actions?.[0];
       return `${i + 1}. ${r.product ?? r.name}${r.vendor ? ` — ${r.vendor}` : ""}${r.named ? " (named)" : ""}` +
-        (act ? `\n   action: ${act.action} [${r.label}] — ${act.description}` : `\n   [${r.label}] ${r.description ?? ""}`) +
+        (act ? `\n   action: ${act.action} [${r.label}]${act.description ? ` — ${act.description}` : ""}` : `\n   [${r.label}] ${r.description ?? ""}`) +
         (doors.length ? `\n   official doors: ${doors.join(" · ")}` : "") +
         (r.links?.docs ? `\n   docs: ${r.links.docs}` : r.website ? `\n   website: ${r.website}` : "") +
         (r.source?.install ? `\n   install: ${r.source.install}` : "") +
@@ -179,7 +182,7 @@ server.tool(
           (a.question ? `\nQuestion back: ${a.question}` : "") +
           ((a.sources ?? []).length ? `\nSources: ${(a.sources as any[]).map((s: any) => `[${s.n}] ${s.url}`).join(" ")}` : "") + "\n\n"
       : "";
-    return text(`${head}Products for "${task}" (${d.method}):\n\n${lines.join("\n\n")}\n\nLabels are the instruments' verdict and are never changed by ranking.`);
+    return text(`${head}Products for "${task}" (${d.method ?? "ranked"}):\n\n${lines.join("\n\n")}\n\nLabels are the instruments' verdict and are never changed by ranking.`);
   },
 );
 
