@@ -46,18 +46,29 @@ const paint = (s: string, ...codes: string[]) => (isTTY ? codes.join("") + s + C
 // ── package-argument parser: mirrors app/src/lib/harness/agent-api.ts packageTargetFromCommand (#449) ──
 const NPM_NAME = /^(?:@[A-Za-z0-9~-][A-Za-z0-9._~-]*\/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*$/;
 const isValidNpmName = (n: string) => n.length > 0 && n.length <= 214 && NPM_NAME.test(n);
-const NPM_VALUE_FLAGS = new Set(["--registry", "--cache", "--userconfig", "--prefix", "-w", "--workspace", "--tag", "-c", "--call"]);
-const UV_VALUE_FLAGS = new Set(["--with", "-w", "--python", "-p", "--index", "--index-url", "--extra-index-url", "--default-index", "-i"]);
-const PIPX_VALUE_FLAGS = new Set(["--python", "--index-url", "-i", "--pip-args"]);
-const PIP_VALUE_FLAGS = new Set(["-i", "--index-url", "--extra-index-url", "-c", "--constraint", "-t", "--target", "--prefix", "--root", "--python", "-f", "--find-links"]);
-const NPM_SOURCE_FLAGS = new Set(["--registry", "-c", "--call"]);   // -c/--call: npx runs a shell string, not a package
+// Fail closed on flag spellings (security audit 2026-12-07): pip (optparse) and pipx (argparse) read an attached short
+// value (`-iURL`) and a unique long-option prefix (`--extra-index=URL`); npm (nopt) expands abbreviations (`--reg=URL`).
+// uv (clap) does not abbreviate, as `infer_long_args` is off. So a flag is skipped only when it is spelled EXACTLY as one
+// on these harmless lists, and a short flag only as its own word; any other dash-word gives no verdict.
+// npm and npx (npm's config definitions; npx-cli.js alone maps -p to --package). pnpm, yarn and bun read some of the same
+// words differently (pnpm -w is --workspace-root with no value, pnpm/bun add -p is --save-prod/--production), so each
+// tool has its own lists, taken from its own docs, and no value flags: null is the cheap mistake.
+const NPM_BOOL_FLAGS = new Set(["-y", "--yes", "-g", "--global", "-D", "--save-dev", "-S", "--save", "-P", "--save-prod", "-E", "--save-exact", "-O", "--save-optional", "--no-save", "-q", "--quiet", "-s", "--silent", "--no-fund", "--no-audit", "--ignore-scripts"]);
+const NPM_VALUE_FLAGS = new Set(["--cache", "--prefix", "-w", "--workspace", "--tag"]);   // never --userconfig: a config file can set the registry
+const PNPM_BOOL_FLAGS = new Set(["-D", "--save-dev", "-P", "--save-prod", "-O", "--save-optional", "-E", "--save-exact", "-g", "--global", "--ignore-scripts"]);
+const YARN_BOOL_FLAGS = new Set(["-D", "--dev", "-P", "--peer", "-O", "--optional", "-E", "--exact", "-T", "--tilde"]);
+const BUN_BOOL_FLAGS = new Set(["-d", "-D", "--dev", "--optional", "--peer", "-E", "--exact", "-g", "--global", "--no-save", "--ignore-scripts", "--silent", "--verbose"]);
+const BUNX_BOOL_FLAGS = new Set(["--bun", "--silent", "--verbose"]);
+const NO_FLAGS = new Set<string>();
+const UV_BOOL_FLAGS = new Set(["-q", "--quiet", "-v", "--verbose", "--offline", "--no-cache", "--isolated", "--force", "-U", "--upgrade"]);
+const UV_VALUE_FLAGS = new Set(["--python", "-p"]);
+const PIPX_BOOL_FLAGS = new Set(["-q", "--quiet", "-v", "--verbose", "-f", "--force", "--include-deps", "--no-cache"]);
+const PIPX_VALUE_FLAGS = new Set(["--python"]);
+const PIP_BOOL_FLAGS = new Set(["-U", "--upgrade", "-q", "--quiet", "-v", "--verbose", "--user", "--no-deps", "--pre", "--force-reinstall", "-I", "--ignore-installed", "--no-cache-dir", "--no-input", "--disable-pip-version-check", "--break-system-packages"]);
+const PIP_VALUE_FLAGS = new Set(["-t", "--target", "--prefix", "--root", "--python", "--upgrade-strategy"]);   // never -c: a constraints file can carry index options
 /** An environment word that points an installer at another registry, index or links page (`npm_config_registry=…`,
  *  `PIP_INDEX_URL=…`, `UV_INDEX_URL=…`): the command then installs from a source we never verify. */
 const SOURCE_ENV = /^(npm_config_|yarn_|pnpm_config_|bun_config_|pip_|pipx_|uv_)[a-z0-9_]*(registry|index|find_links|extra)/i;
-
-const UV_SOURCE_FLAGS = new Set(["--with", "-w", "--with-requirements", "--with-editable", "--index", "--index-url", "--extra-index-url", "--default-index", "-i", "-f", "--find-links"]);
-const PIPX_SOURCE_FLAGS = new Set(["--index-url", "-i", "--pip-args", "--preinstall"]);
-const PIP_SOURCE_FLAGS = new Set(["-i", "--index-url", "--extra-index-url", "-f", "--find-links"]);
 const INSTALLER = /^(npx|bunx|npm|pnpm|yarn|bun|uvx|uv|pipx|pip[0-9.]*|python[0-9.]*)$/;
 
 /** The package an install/run command (as words) names, as npm:/pypi: target; null when none can be read. */
@@ -75,43 +86,66 @@ function packageTargetFromWords(input: string[]): string | null {
   let args: string[];
   let valueFlags: Set<string>;
   let specFlags: Set<string>;     // flags whose value IS the package (npx -p pkg, uvx --from pkg, pipx --spec pkg)
-  let sourceFlags: Set<string>;   // flags that add a package or fetch from another source: never verified, so no verdict
+  let boolFlags: Set<string>;     // harmless flags with no value; every flag on no list gives no verdict
   let run: boolean;               // a run command: words after the package belong to the tool being run
-  if (bin === "npx" || bin === "bunx") {
-    [eco, args, valueFlags, specFlags, sourceFlags, run] = ["npm", words.slice(1), NPM_VALUE_FLAGS, new Set(["-p", "--package"]), NPM_SOURCE_FLAGS, true];
-  } else if (["npm", "pnpm", "yarn", "bun"].includes(bin) && ["i", "install", "add", "dlx", "exec", "x"].includes(sub)) {
-    [eco, args, valueFlags, specFlags, sourceFlags, run] = ["npm", words.slice(2), NPM_VALUE_FLAGS, new Set(["-p", "--package"]), NPM_SOURCE_FLAGS, ["dlx", "exec", "x"].includes(sub)];
+  if (bin === "npx") {
+    [eco, args, valueFlags, specFlags, boolFlags, run] = ["npm", words.slice(1), NPM_VALUE_FLAGS, new Set(["-p", "--package"]), NPM_BOOL_FLAGS, true];
+  } else if (bin === "bunx" || (bin === "bun" && sub === "x")) {
+    [eco, args, valueFlags, specFlags, boolFlags, run] = ["npm", words.slice(bin === "bunx" ? 1 : 2), NO_FLAGS, new Set(["-p", "--package"]), BUNX_BOOL_FLAGS, true];
+  } else if (bin === "npm" && ["i", "install", "add", "exec", "x"].includes(sub)) {
+    const exec = sub === "exec" || sub === "x";
+    [eco, args, valueFlags, specFlags, boolFlags, run] = ["npm", words.slice(2), NPM_VALUE_FLAGS, exec ? new Set(["--package"]) : NO_FLAGS, NPM_BOOL_FLAGS, exec];
+  } else if (bin === "pnpm" && ["add", "dlx"].includes(sub)) {
+    [eco, args, valueFlags, specFlags, boolFlags, run] = ["npm", words.slice(2), NO_FLAGS, sub === "dlx" ? new Set(["--package"]) : NO_FLAGS, PNPM_BOOL_FLAGS, sub === "dlx"];
+  } else if (bin === "yarn" && ["add", "dlx"].includes(sub)) {
+    [eco, args, valueFlags, specFlags, boolFlags, run] = ["npm", words.slice(2), NO_FLAGS, NO_FLAGS, YARN_BOOL_FLAGS, sub === "dlx"];
+  } else if (bin === "bun" && ["i", "install", "add"].includes(sub)) {
+    // (pnpm/yarn/bun exec run a local bin or a shell string, not a package install: no verdict)
+    [eco, args, valueFlags, specFlags, boolFlags, run] = ["npm", words.slice(2), NO_FLAGS, NO_FLAGS, BUN_BOOL_FLAGS, false];
   } else if (bin === "uvx") {
-    [eco, args, valueFlags, specFlags, sourceFlags, run] = ["pypi", words.slice(1), UV_VALUE_FLAGS, new Set(["--from"]), UV_SOURCE_FLAGS, true];
+    [eco, args, valueFlags, specFlags, boolFlags, run] = ["pypi", words.slice(1), UV_VALUE_FLAGS, new Set(["--from"]), UV_BOOL_FLAGS, true];
   } else if (bin === "uv" && sub === "tool" && ["install", "run"].includes((words[2] ?? "").toLowerCase())) {
-    [eco, args, valueFlags, specFlags, sourceFlags, run] = ["pypi", words.slice(3), UV_VALUE_FLAGS, new Set(["--from"]), UV_SOURCE_FLAGS, words[2].toLowerCase() === "run"];
+    [eco, args, valueFlags, specFlags, boolFlags, run] = ["pypi", words.slice(3), UV_VALUE_FLAGS, new Set(["--from"]), UV_BOOL_FLAGS, words[2].toLowerCase() === "run"];
   } else if (bin === "pipx" && ["install", "run"].includes(sub)) {
-    [eco, args, valueFlags, specFlags, sourceFlags, run] = ["pypi", words.slice(2), PIPX_VALUE_FLAGS, new Set(["--spec"]), PIPX_SOURCE_FLAGS, sub === "run"];
+    [eco, args, valueFlags, specFlags, boolFlags, run] = ["pypi", words.slice(2), PIPX_VALUE_FLAGS, new Set(["--spec"]), PIPX_BOOL_FLAGS, sub === "run"];
   } else {
     // pip install / pip3 install / python -m pip install / uv pip install
     const at = words.findIndex((w, i) => /^pip[0-9.]*$/.test(w.replace(/^.*\//, "").toLowerCase()) && (words[i + 1] ?? "").toLowerCase() === "install");
     if (at < 0) return null;
-    [eco, args, valueFlags, specFlags, sourceFlags, run] = ["pypi", words.slice(at + 2), PIP_VALUE_FLAGS, new Set(), PIP_SOURCE_FLAGS, false];
+    [eco, args, valueFlags, specFlags, boolFlags, run] = ["pypi", words.slice(at + 2), PIP_VALUE_FLAGS, NO_FLAGS, PIP_BOOL_FLAGS, false];
     if (args.some((a) => ["-r", "--requirement", "-e", "--editable"].includes(a.split("=")[0]))) return null;   // a file names packages we never see
   }
   // Fail closed (17 Nov 2026, security audit 2026-11-16): a command that installs more than one package, or fetches from
   // another registry, index or link, is never reduced to one package's verdict. `npm install trusted other`,
-  // `npx --registry <url> trusted` and `uvx --with evil good` used to return the trusted package's verdict.
-  let flagSpec: string | null = null, specUses = 0;
+  // `npx --registry <url> trusted` and `uvx --with evil good` used to return the trusted package's verdict. Since the
+  // 2026-12-07 audit, flags are allow-listed: `-ihttps://evil good` and `--extra-index=… good` returned pypi:good.
+  // npm exec / npm x read their own flags anywhere before `--`, after the package too (npm docs, npm-exec.md: "npm will
+  // parse the --package option first"): `npm exec good --registry=<url>` fetched good from another registry and returned
+  // npm:good. npx gives the words after the package to the tool, so it stops at the package (CTO review of #917).
+  const flagsUntilDashDash = bin === "npm" && (sub === "exec" || sub === "x");
+  let flagSpec: string | null = null, specUses = 0, afterDashDash = false;
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (run && (positional.length > 0 || (flagSpec !== null && a === "--"))) break;   // the tool's own words follow
-    if (a === "--") continue;
+    if (a === "--") {
+      if (run && (positional.length > 0 || flagSpec !== null)) break;   // the tool's own words follow
+      afterDashDash = true;
+      continue;
+    }
+    if (run && positional.length > 0 && !(flagsUntilDashDash && !afterDashDash)) break;   // the tool's own words follow
     if (a.startsWith("-")) {
-      const eq = a.indexOf("=");
+      // `=` only on a long flag; a short flag is its own whole word (`-ifoo`, `-gy`, `-p=x` give no verdict)
+      const eq = a.startsWith("--") ? a.indexOf("=") : -1;
       const flag = eq > 0 ? a.slice(0, eq) : a;
-      if (sourceFlags.has(flag) || /^--@[^:]+:registry$/.test(flag)) return null;
       if (specFlags.has(flag)) {
         if (++specUses > 1) return null;
         flagSpec = eq > 0 ? a.slice(eq + 1) : args[i + 1] ?? null;
         if (eq < 0) i++;
-      } else if (eq < 0 && valueFlags.has(flag)) i++;
+      } else if (valueFlags.has(flag)) {
+        if (eq < 0) i++;
+      } else if (eq > 0 || !boolFlags.has(flag)) {
+        return null;   // another source, an extra package, an abbreviation, or a flag we do not know
+      }
       continue;
     }
     positional.push(a);
