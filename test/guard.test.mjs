@@ -22,7 +22,7 @@ before(async () => {
       const { target } = JSON.parse(body || "{}");
       seen.push(target);
       const json = (o) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(o));
-      switch (String(target).replace(/^npm:/, "")) {
+      switch (String(target).replace(/^(npm|pypi):/, "")) {
         case "safe-pkg": return json({ verdict: "trusted" });
         case "bad-pkg": return json({ verdict: "flagged", summary: "known malicious" });
         case "err-pkg": return res.writeHead(500).end("boom");
@@ -100,6 +100,29 @@ for (const [name, opts] of [
   ["a registry set by an environment word", { extra: ["npm_config_registry=https://example.invalid", "npm", "install", "safe-pkg"] }],
   ["a registry inherited from the guard's own environment", { extra: pkg("safe-pkg"), env: { npm_config_registry: "https://example.invalid" } }],
   ["npx -c runs a shell string", { extra: ["npx", "-p", "safe-pkg", "-c", "echo hi"] }],
+  // fail closed on flag spellings (security audit 2026-12-07): an attached short value or an abbreviated long flag
+  // names another index or registry; only flags on an explicit harmless list are skipped
+  ["pip -iURL attached index", { extra: ["pip", "install", "-ihttps://example.invalid/simple", "safe-pkg"] }],
+  ["pip --extra-index=URL abbreviated", { extra: ["pip", "install", "--extra-index=https://example.invalid/simple", "safe-pkg"] }],
+  ["pip -fURL attached links page", { extra: ["pip", "install", "-fhttps://example.invalid/links", "safe-pkg"] }],
+  ["pip -rFILE attached requirements", { extra: ["pip", "install", "-rreqs.txt", "safe-pkg"] }],
+  ["pip -eURL attached editable", { extra: ["pip", "install", "-egit+https://example.invalid/x", "safe-pkg"] }],
+  ["uvx -wPKG attached extra package", { extra: ["uvx", "-wbad-pkg", "safe-pkg"] }],
+  ["uvx -iURL attached index", { extra: ["uvx", "-ihttps://example.invalid/simple", "safe-pkg"] }],
+  ["pipx -iURL attached index", { extra: ["pipx", "install", "-ihttps://example.invalid/simple", "safe-pkg"] }],
+  ["pipx --index=URL abbreviated", { extra: ["pipx", "install", "--index=https://example.invalid/simple", "safe-pkg"] }],
+  ["npx --reg=URL abbreviated", { extra: ["npx", "--reg=https://example.invalid", "safe-pkg"] }],
+  ["npm install --userconfig FILE", { extra: ["npm", "install", "--userconfig", "./x.npmrc", "safe-pkg"] }],
+  ["an unknown flag", { extra: ["npm", "install", "--some-new-flag", "safe-pkg"] }],
+  // per-tool lists (CTO review): a value flag of npm is not one in pnpm/bun, so it must not swallow a package word
+  ["pnpm add -w (no value in pnpm)", { extra: ["pnpm", "add", "-w", "bad-pkg", "safe-pkg"] }],
+  ["pnpm add --workspace (no value in pnpm add)", { extra: ["pnpm", "add", "--workspace", "bad-pkg", "safe-pkg"] }],
+  ["bun add -p (--production in bun)", { extra: ["bun", "add", "-p", "safe-pkg", "bad-pkg"] }],
+  ["yarn exec runs a shell command", { extra: ["yarn", "exec", "safe-pkg"] }],
+  // npm exec reads its own flags after the package too, up to `--` (CTO review of #917)
+  ["npm exec PKG --registry=URL after the package", { extra: ["npm", "exec", "safe-pkg", "--registry=https://example.invalid"] }],
+  ["npm x PKG --registry URL after the package", { extra: ["npm", "x", "safe-pkg", "--registry", "https://example.invalid"] }],
+  ["npm exec --package=PKG tool --package=OTHER", { extra: ["npm", "exec", "--package=safe-pkg", "tool", "--package=bad-pkg"] }],
 ]) {
   test(`${name}: blocked by default, exit 3`, async () => {
     const r = await guard(opts);
@@ -117,10 +140,22 @@ for (const [name, opts] of [
   });
 }
 
+test("harmless flags still pass: pip install --upgrade --user safe-pkg runs", async () => {
+  const r = await guard({ extra: ["pip", "install", "--upgrade", "--user", "safe-pkg"] });
+  assert.equal(r.ran, true, r.err);
+  assert.equal(r.code, 0);
+});
+
 test("guard flags after `--` belong to the wrapped command, not the guard", async () => {
   const r = await guard({ extra: [...pkg("err-pkg"), "--allow-unverified"] });
   assert.equal(r.ran, false);
   assert.equal(r.code, 3);
+});
+
+test("npm exec: words after `--` belong to the tool", async () => {
+  seen.length = 0;
+  await guard({ extra: ["npm", "exec", "safe-pkg", "--", "--registry", "https://the-tool-s-own-flag.example"] });
+  assert.deepEqual(seen, ["npm:safe-pkg"]);
 });
 
 test("package argument is read like the server parser: flag values are not the package", async () => {
