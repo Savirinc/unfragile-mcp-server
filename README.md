@@ -92,6 +92,11 @@ npx -p @unfragile/mcp-server unfragile guard --allow-unverified -- claude mcp ad
 | `flagged` verdict | 1 | no (`--force` overrides) |
 | verification failed, or no target in the command | 3 | no (`--allow-unverified` overrides) |
 
+### What `guard` does not cover
+
+- **Files already in your own project folder.** An installer can use a program, a workspace or a module that is already there before it asks the registry, and it can read its own configuration file there, such as `.npmrc`, `bunfig.toml` or `uv.toml`, which can name another registry. `guard` blocks the cases it recognises, not every one, and it does not read those configuration files. Run `guard` on a command from a project you do not trust only after you have looked for such a file.
+- **What your own shell controls.** That is the programs on your `PATH`, code that your shell's settings load into other programs, caches filled earlier, and a proxy together with a certificate you trust.
+
 ## Ask your agent
 
 - "Find the tool that refunds a Stripe payment and tell me its label."

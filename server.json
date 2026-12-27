@@ -6,12 +6,12 @@
     "url": "https://github.com/Savirinc/unfragile-mcp-server",
     "source": "github"
   },
-  "version": "0.13.3",
+  "version": "0.14.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@unfragile/mcp-server",
-      "version": "0.13.3",
+      "version": "0.14.0",
       "transport": {
         "type": "stdio"
       }

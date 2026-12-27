@@ -24,10 +24,12 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 
 const API_BASE = process.env.UNFRAGILE_API_URL || "https://unfragile.ai";
-const VERSION = "0.13.3";
+const VERSION = "0.14.0";
 // Monitoring and test traffic (UNFRAGILE_MONITOR=<your monitor's name>) is measured by Unfragile but never learned
 // from: it is left out of the search log the ranking is trained on. UNFRAGILE_HEADERS adds any headers as JSON.
+// UNFRAGILE_API_KEY goes in the header the API reads, so a caller past the free daily limit can go on with a key.
 const EXTRA: Record<string, string> = {
+  ...(process.env.UNFRAGILE_API_KEY ? { Authorization: `Bearer ${process.env.UNFRAGILE_API_KEY}` } : {}),
   ...(() => { try { return JSON.parse(process.env.UNFRAGILE_HEADERS || "{}"); } catch { return {}; } })(),
   ...(process.env.UNFRAGILE_MONITOR ? { "x-unfragile-monitor": process.env.UNFRAGILE_MONITOR } : {}),
 };
@@ -38,25 +40,24 @@ function log(tool: string, query: string) {
   console.error(`[unfragile] ${tool}: ${query}`);
 }
 
-async function get(path: string): Promise<any> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "User-Agent": "@unfragile/mcp-server", ...EXTRA },
-  });
+/** One API call. A refusal carries the API's own words, and its next step when it names one (how to go on past the free
+ *  limit); a call that never arrived says so instead of Node's bare "fetch failed". */
+async function call(path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<any> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { ...init, headers: { ...init.headers, "User-Agent": "@unfragile/mcp-server", ...EXTRA } });
+  } catch (e) {
+    const cause = (e as { cause?: { code?: string } }).cause?.code;
+    throw new Error(`could not reach ${API_BASE}${cause ? ` (${cause})` : ""}: check the network connection or proxy, then try again`);
+  }
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw new Error([body?.error ?? `HTTP ${res.status}`, body?.next_step].filter(Boolean).join(". "));
   return body;
 }
 
-async function post(path: string, payload: unknown): Promise<any> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "User-Agent": "@unfragile/mcp-server", ...EXTRA },
-    body: JSON.stringify(payload),
-  });
-  const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
-  return body;
-}
+const get = (path: string) => call(path);
+
+const post = (path: string, payload: unknown) => call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
 
 function text(s: string) {
   return { content: [{ type: "text" as const, text: s }] };
@@ -197,7 +198,7 @@ server.tool(
       [
         `VERDICT for ${target}: **${String(d.verdict).toUpperCase()}**`,
         `  ${d.reason}`,
-        d.record ? `\n${fmtRecord(d.record)}` : `\n(${d.known === false ? "not in our corpus yet: never checked, which says nothing either way" : "not found in the verified corpus"} — unknown ≠ safe)`,
+        d.record ? `\n${fmtRecord(d.record)}` : `\n(not found in the verified corpus — unknown ≠ safe)`,
         // 0.10.3: the signed passport itself, so an agent can check the signature from this response (OpenAI's eval, 1 Nov)
         d.passport ? `\nSigned passport: attached (verify offline against ${PUBLIC_KEY}):\n${JSON.stringify(d.passport)}` : "",
       ]
